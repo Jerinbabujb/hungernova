@@ -1,0 +1,69 @@
+{
+  "expo": {
+    "name": "HungerNova",
+    "slug": "hungernova",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "scheme": "hungernova",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "org.hungernova.app",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Find free food and recovery programs near you.",
+        "NSCameraUsageDescription": "Take photos of items you donate.",
+        "NSPhotoLibraryUsageDescription": "Attach photos of items you donate."
+      }
+    },
+    "android": {
+      "package": "org.hungernova.app",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#1f7a4d",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "CAMERA"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Find free food and recovery programs near you."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Attach photos of items you donate.",
+          "cameraPermission": "Take photos of items you donate."
+        }
+      ]
+    ],
+    "extra": {
+      "apiUrl": "http://192.168.1.100:4000"
+    }
+  }
+}
