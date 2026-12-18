@@ -1,0 +1,14 @@
+# One-click deploy on Render (free plan): Dashboard -> New -> Blueprint -> pick this repo.
+services:
+  - type: web
+    name: hungernova
+    runtime: node
+    plan: free
+    buildCommand: npm --prefix server ci && npm --prefix web ci && npm --prefix web run build
+    startCommand: npm --prefix server start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: JWT_SECRET
+        generateValue: true
