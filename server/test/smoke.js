@@ -1,0 +1,60 @@
+// End-to-end smoke test of the main flows. Run: npm test
+process.env.DATA_FILE = require('path').join(__dirname, 'test-db.json');
+const app = require('../src/index');
+require('../src/seed').seed();
+const srv = app.listen(0);
+const base = `http://127.0.0.1:${srv.address().port}/api`;
+let fails = 0;
+async function call(method, path, body, token) {
+  const r = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, data: await r.json() };
+}
+function check(name, cond, extra) { if (!cond) fails++; console.log((cond ? 'PASS ' : 'FAIL ') + name, cond ? '' : JSON.stringify(extra).slice(0, 300)); }
+const login = async (who) => (await call('POST', '/auth/login', { email: who + '@hungernova.org', password: 'demo123' })).data.token;
+(async () => {
+  const [admin, donor, driver, center, rec, org, counselor] = await Promise.all(['admin', 'donor', 'driver', 'center', 'recipient', 'org', 'counselor'].map(login));
+  check('logins', admin && donor && driver && center && rec && org && counselor);
+  let r = await call('GET', '/centers?lat=33.75&lng=-116.97'); check('centers w/ distance', r.data.length >= 6 && r.data[0].distance != null, r);
+  r = await call('GET', '/distributions'); check('distributions', r.data.length === 4, r);
+  r = await call('POST', `/distributions/${r.data[0].id}/register`, { householdSize: 3 }, rec); check('register distribution', r.status === 200, r);
+  r = await call('POST', '/food-requests', { householdSize: 3, urgency: 'emergency', preference: 'delivery', lat: 33.74, lng: -116.96, address: 'x' }, rec); check('food request', r.status === 200, r);
+  const reqId = r.data.id;
+  r = await call('PATCH', `/food-requests/${reqId}`, { status: 'approved', assignedCenterId: (await call('GET', '/centers')).data[0].id }, center); check('approve request -> task', r.data.status === 'approved', r);
+  r = await call('POST', '/food-donations', { title: 'Test soup', quantity: 10, expiry: new Date(Date.now() + 864e5).toISOString(), safetyConfirmed: true, deliveryMethod: 'pickup', lat: 33.75, lng: -116.97 }, donor); check('food donation', r.status === 200, r);
+  r = await call('POST', '/food-donations', { title: 'x', quantity: 1, expiry: '2030-01-01' }, donor); check('food safety enforced', r.status === 400);
+  r = await call('POST', '/goods', { title: 'Laptop', category: 'electronics', condition: 'gently_used', ownershipDeclared: true }, donor); check('data-wipe enforced', r.status === 400);
+  r = await call('POST', '/goods', { title: 'Coat', category: 'clothing', condition: 'new', ownershipDeclared: true, cleanConfirmed: true, sizes: 'M', deliveryMethod: 'pickup', lat: 33.75, lng: -116.97 }, donor); check('clothing donation', r.status === 200, r);
+  r = await call('PATCH', `/goods/${r.data.id}/review`, { status: 'approved' }, center); check('review goods', r.data.status === 'approved', r);
+  r = await call('GET', '/barter'); const lst = r.data.find((l) => l.userName !== 'Dana Donor');
+  r = await call('POST', `/barter/${lst.id}/propose`, { offerText: 'I can give shoes size 9' }, donor); check('barter propose', r.status === 200, r);
+  r = await call('POST', `/barter-proposals/${r.data.id}/message`, { text: 'Hi!' }, donor); check('barter message', r.status === 200, r);
+  r = await call('GET', '/auctions'); const auc = r.data.find((a) => a.mode === 'auction');
+  r = await call('POST', `/auctions/${auc.id}/bid`, { amount: auc.minNextBid }, donor); check('bid', r.status === 200, r);
+  r = await call('POST', `/auctions/${auc.id}/bid`, { amount: 1 }, rec); check('low bid rejected', r.status === 400);
+  r = await call('GET', '/campaigns'); const camp = r.data.find((c) => c.raised > 0); check('campaigns', r.data.length === 3 && !!camp, r);
+  r = await call('POST', '/donations', { amount: 20, campaignId: camp.id, cardNumber: '4242424242424242' }, donor); check('demo donation ok', r.status === 200, r);
+  r = await call('POST', '/donations', { amount: 20, cardNumber: '4000000000000002' }); check('demo decline', r.status === 402);
+  r = await call('GET', '/tasks', null, driver); const open = r.data.find((t) => t.status === 'open'); check('tasks for driver', !!open, r);
+  r = await call('POST', `/tasks/${open.id}/accept`, {}, driver); check('accept task', r.data.status === 'assigned', r);
+  r = await call('POST', `/tasks/${open.id}/status`, { status: 'delivered' }, driver); check('proof required', r.status === 400);
+  r = await call('POST', `/tasks/${open.id}/status`, { status: 'delivered', recipientName: 'Maria', proofNote: 'Left with staff' }, driver); check('deliver', r.data.status === 'delivered', r);
+  r = await call('GET', '/tasks/route', null, driver); check('route plan', Array.isArray(r.data.route), r);
+  r = await call('GET', '/shifts'); r = await call('POST', `/shifts/${r.data[0].id}/signup`, {}, rec); check('shift signup', r.data.signedUp === true, r);
+  r = await call('POST', '/recovery/requests', { helpType: 'detox', contact: '555-1234' }); check('anon recovery request', r.status === 200, r);
+  r = await call('GET', '/recovery/requests', null, counselor); check('counselor sees requests', r.data.length >= 2, r);
+  r = await call('GET', '/recovery/requests', null, donor); check('donor cannot see others', r.data.length === 0, r);
+  r = await call('GET', '/recovery/programs?lat=33.75&lng=-116.97'); check('recovery programs', r.data.length === 5, r);
+  r = await call('POST', '/assistant', { message: 'necesito comida' }); check('assistant es food', r.data.intent === 'food' && r.data.language === 'es', r);
+  r = await call('POST', '/assistant', { message: 'I need rehab for alcohol' }); check('assistant recovery', r.data.intent === 'recovery', r);
+  r = await call('GET', '/admin/overview', null, admin); check('admin overview', r.data.users >= 10, r);
+  r = await call('GET', '/admin/overview', null, donor); check('admin blocked for donor', r.status === 403);
+  r = await call('GET', '/admin/matches', null, admin); check('matches', Array.isArray(r.data), r);
+  r = await call('GET', '/admin/flags', null, admin); check('flags suspicious campaign', r.data.suspicious.length >= 1, r);
+  r = await call('GET', '/admin/forecast', null, admin); check('forecast', r.data.nextWeek.people >= 0, r);
+  r = await call('POST', '/campaigns', { title: 'T', story: 'S', goal: 100 }, org); check('org campaign pending', r.data.status === 'pending_review', r);
+  r = await call('POST', '/campaigns', { title: 'T', story: 'S', goal: 100 }, donor); check('donor cannot create campaign', r.status === 403);
+  r = await call('POST', '/auth/register', { name: 'New Biz', email: 'nb@x.com', password: 'secret1', roles: ['business', 'admin'] }); check('register strips admin, needs verify', !r.data.user.roles.includes('admin') && r.data.user.verified === false, r);
+  r = await call('GET', '/impact'); check('impact', r.data.mealsDistributed > 0, r);
+  console.log(fails ? `\n${fails} FAILED` : '\nAll checks passed');
+  srv.close(); require('fs').rmSync(process.env.DATA_FILE, { force: true }); process.exit(fails ? 1 : 0);
+})();
